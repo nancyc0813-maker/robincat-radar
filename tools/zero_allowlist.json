@@ -21198,6 +21198,16 @@
     "1"
    ],
    "reason": "NOTRADE-1129 注解：说明 Flap 合约回传栏位（第几栏、18 位小数＝合约事实），不是程式里的数字"
+  },
+  {
+   "rule": "COMMENT_NUM",
+   "file": "radar/board124\\.cjs$",
+   "match": "V24FLIP2-1129",
+   "values": [
+    "24h",
+    "1h"
+   ],
+   "reason": "V24FLIP2-1129 注解：举例说明（24h／1h 成交额、实测金额），不是程式里的数字"
   }
  ]
 }

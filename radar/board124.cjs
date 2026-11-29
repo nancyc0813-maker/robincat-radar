@@ -23,7 +23,10 @@ function stat() { const fresh = !!S.okAt && Date.now() - S.okAt < B2_STALE_MS; r
   哪一份清单最后更新就显示哪一个，每 30 秒在两个数字间跳（排序也跟着跳）。现在：这次给的 24h 金额刚好等于买＋卖、而上次拿到过不等于买＋卖的总成交额（B2_STALE_MS 内），就继续显示总成交额；超过时间或从来没拿到过就照转接站给的。只影响看盘显示，不进任何买卖判断 */
 const V24_SAME = 0.01; /* 技术用：两个金额差不到 1% 算「同一个数」（买＋卖跟 24h 金额来自同一份资料时只有四舍五入的差） */
 function v24Sum(x) { const v = +x?.v24, b = +x?.bv24, s = +x?.sv24; if (!(v > 0) || !Number.isFinite(b) || !Number.isFinite(s)) return null; return Math.abs(v - (b + s)) <= v * V24_SAME; }
-function v24Keep(o, v) { const now = Date.now(); const same = v24Sum(v); if (same === false) { v.vtA = v.v24; v.vtAt = now; return; } if (same && o && +o.vtA > 0 && +o.vtAt > 0 && now - o.vtAt < B2_STALE_MS) { v.v24 = o.vtA; v.vtA = o.vtA; v.vtAt = o.vtAt; } }
+/*V24FLIP2-1129 同一个问题的第二种：刚上外盘的币（例 HSI6900 0xbeb8…7777、迷策略 0xc8c6…7777），转接站有一份清单给的 24h 金额刚好等于 1h 成交额（HSI6900 $29.5K），另一份是 AVE 总成交额（$82K，跟 AVE 详情 $75.5K、GMGN 卡片 $81K 一样），
+  雷达卡片每几秒在两个数字间跳（实测 06:30 卡片 $32.8K，GMGN $81K）。现在：24h 金额等于买＋卖「或等于 1h 成交额」，而上次拿到过比它大的总成交额（B2_STALE_MS 内），就继续显示总成交额（24h 总额不会比 1h 少）。只影响看盘显示，不进任何买卖判断 */
+function v24One(x) { const v = +x?.v24, h = +x?.v1; if (!(v > 0) || !(h > 0)) return null; return Math.abs(v - h) <= v * V24_SAME; }
+function v24Keep(o, v) { const now = Date.now(); const s = v24Sum(v), h = v24One(v); const same = s === true || h === true ? true : s === false || h === false ? false : null; if (same === false) { v.vtA = v.v24; v.vtAt = now; return; } if (same && o && +o.vtA > +v.v24 && +o.vtAt > 0 && now - o.vtAt < B2_STALE_MS) { v.v24 = o.vtA; v.vtA = o.vtA; v.vtAt = o.vtAt; } }
 function merge(j) {
   if (j.full || j.boot !== S.boot) S.m = {}; S.boot = String(j.boot || ''); S.seq = +j.seq || 0;
   for (const [ch, M] of Object.entries(j.m || {})) { if (!/^[a-z]{2,20}$/.test(ch) || !M || typeof M !== 'object') continue; const D = (S.m[ch] = S.m[ch] || {}); for (const [a, v] of Object.entries(M)) if (v && typeof v === 'object') { v24Keep(D[a], v); D[a] = v; } }
