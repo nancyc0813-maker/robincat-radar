@@ -21153,6 +21153,51 @@
    "file": "watch\\.mjs$",
    "match": "BigInt\\('0x' \\+ d\\.slice\\(0, 64\\)\\) === 32n",
    "reason": "MINTER-1126：ABI 编码格式（一个字 32 位元组＝64 个十六进位字、动态阵列的位移 32），只用来认出参数是一串编号"
+  },
+  {
+   "rule": "TIMEWIN|OBJNUM",
+   "file": "radar/market\\.cjs$",
+   "match": "const FP_BATCH = 20, FP_RETRY_MS = 60e3",
+   "values": [
+    "20",
+    "60e3"
+   ],
+   "reason": "NOTRADE-1129：Flap 没成交新币读开盘价，每次问几个币、读失败多久再问（节点额度，运作常数）；只影响看盘市值显示，不进任何买卖判断"
+  },
+  {
+   "rule": "FALLBACK0",
+   "file": "radar/market\\.cjs$",
+   "match": "now - \\(x\\.fpAt \\|\\| 0\\) < FP_RETRY_MS",
+   "values": [
+    "0"
+   ],
+   "reason": "NOTRADE-1129：还没问过＝时间 0（运作用），只决定要不要再读链；不是买卖门槛"
+  },
+  {
+   "rule": "CMP",
+   "file": "radar/market\\.cjs$",
+   "match": "r\\.length < 2 \\+ 64 \\* 12 \\|\\| x\\.p > 0 \\|\\| N\\(W\\(r, 0\\)\\) !== 1n",
+   "values": [
+    "2",
+    "64",
+    "12",
+    "0",
+    "1"
+   ],
+   "reason": "NOTRADE-1129：合约回传格式（0x＋每栏 64 字、getTokenV5 共 12 栏；第 0 栏状态 1＝内盘交易中＝Flap 合约事实），读不到＝照旧空白；只影响看盘显示"
+  },
+  {
+   "rule": "COMMENT_NUM",
+   "file": "radar/market\\.cjs$",
+   "match": "NOTRADE-1129",
+   "values": [
+    "18 位",
+    "0",
+    "3",
+    "9",
+    "1"
+   ],
+   "reason": "NOTRADE-1129 注解：说明 Flap 合约回传栏位（第几栏、18 位小数＝合约事实），不是程式里的数字"
   }
  ]
 }
