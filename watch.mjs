@@ -3375,7 +3375,7 @@ async function nftVolWatch() {
 // ── TG 指令：使用者直接在机器人打「卖 XXX」「卖 XXX 一半」「余额」，几秒内执行，不经过 Claude ──
 
 const OFFI = createRequire(import.meta.url)('./repo.cjs'); /* 官方来源只写在 repo.cjs */
-const UPD = { on: true, ver: '2.0.18', repo: OFFI.REPO, group: 't.me/nancy_c0813' }; /* 一般版本只提醒；官方标「重要」的自动装（AUTOUPD-1112，可在设定关）；引导用户加入使用者的 TG 群 */
+const UPD = { on: true, ver: '2.0.19', repo: OFFI.REPO, group: 't.me/nancy_c0813' }; /* 一般版本只提醒；官方标「重要」的自动装（AUTOUPD-1112，可在设定关）；引导用户加入使用者的 TG 群 */
 const verGt = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 async function updCheck(quiet = false) {
   if (!UPD.on) return null;
@@ -3601,6 +3601,20 @@ let TGQ_BUSY = false; async function tgQDrain() { if (TGQ_BUSY) return; const qf
 const TG_MAXLEN = 3500; /* 单则字数（TG 上限 4096） */ const WD_MIN = 8, WD_MIN_TX = 11; /* 看门狗：主回圈多久没动就重启（分钟；有交易在送多给一点时间） */
 let lastLoopAt = Date.now(); const LOOP_SAVE_MS = 30e3, WD_GAP_MS = 90e3; /* 运作：主回圈存档间隔／看门狗两次检查间隔超过这么久＝电脑刚睡醒 */
 setInterval(() => { { const n = Date.now(); if (globalThis._wdPrev && n - globalThis._wdPrev > WD_GAP_MS) lastLoopAt = n; globalThis._wdPrev = n; /* 电脑睡醒（计时器停了很久）先不算卡住 */ const wd = INFLIGHT > 0 ? WD_MIN_TX : WD_MIN; if (Date.now() - lastLoopAt > wd * 60e3) { log(`看门狗：主回圈卡住超过 ${wd} 分钟，自动重启`); try { save(); } catch {} process.exit(3); } } }, 30e3).unref();
+/*CLOSEALL-1130 关掉工具＝全部停止：雷达视窗（主程式）每 15 秒写 data/ui_alive.txt。按 ✕ 或系统匣「结束」会写 quit → 引擎马上存档停止；
+   视窗被强制结束（没写 quit）→ 超过 UI_STALE_MS 没更新就停止。停止用代码 9＝启动器（start_loop）不再重开；开机自动启动时雷达没开也会自己停。打开雷达会自动重新启动引擎。
+   有交易在送就等送完（最多 UI_WAIT_TX_MS）。电脑刚睡醒先不算。进阶：环境变数 RADAR_HEADLESS=1 可以不开视窗单独跑引擎。 */
+const ENG_START_AT = Date.now(), UI_STALE_MS = 120e3, UI_GRACE_MS = 180e3, UI_CONFIRM_MS = 45e3, UI_WAIT_TX_MS = 300e3, UI_SLEEP_GAP_MS = 600e3; /* 技术用（不是交易数字）：视窗多久没更新算关掉／引擎刚启动等视窗多久／确认多久／有交易在送最多等多久／两次检查隔多久算刚睡醒 */
+let uiStaleAt = 0, uiChkAt = 0;
+function uiClosedCheck() { try { if (process.env.RADAR_HEADLESS === '1') return; const now = Date.now(); const gap = uiChkAt ? now - uiChkAt : 0; uiChkAt = now;
+  let v = ''; try { v = readFileSync(join(DIR, 'data', 'ui_alive.txt'), 'utf8').trim(); } catch {} const quit = v === 'quit', t = +v || 0;
+  if (!(quit || !t || now - t > UI_STALE_MS) || gap > UI_SLEEP_GAP_MS) { uiStaleAt = 0; return; }
+  if (!quit && now - ENG_START_AT < UI_GRACE_MS) return; if (!uiStaleAt) uiStaleAt = now; if (!quit && now - uiStaleAt < UI_CONFIRM_MS) return;
+  if ((INFLIGHT > 0 || globalThis._xBusy) && now - uiStaleAt < UI_WAIT_TX_MS) return;
+  log(quit ? '雷达已关闭 → 引擎跟着停止（打开雷达会自动重新启动）' : '雷达视窗没有在跑 → 引擎跟着停止（打开雷达会自动重新启动）'); saveNow(); _saveDirty = false; process.exit(9); } catch {} }
+/*ENGMEM-1130 引擎记忆体太高（以前开久了会涨到好几 GB，电脑变吵变慢）→ 存档后自动重启（启动器／雷达会马上重开，进度都在档案里）。刚启动不算、有交易在送不重启 */
+const ENG_MEM_MB = 1536, ENG_MEM_MIN_UP_MS = 1800e3; /* 技术用（不是交易数字）：记忆体上限 MB／启动后至少跑多久才检查（避免一直重启） */
+function engMemCheck() { try { if (Date.now() - ENG_START_AT < ENG_MEM_MIN_UP_MS || INFLIGHT > 0 || globalThis._xBusy) return; const mb = Math.round(process.memoryUsage().rss / 1048576); if (mb > ENG_MEM_MB) { log(`引擎记忆体 ${mb}MB 太高 → 存档后自动重启（进度都在，马上重开）`); saveNow(); _saveDirty = false; process.exit(0); } } catch {} }
 async function main() {
   log('启动监测'); setTimeout(() => groupInvite().catch(() => {}), 20e3);
   GATE_CTX.run({ src: 'tg' }, () => tgCmdLoop()).catch((e) => log('tgCmd ' + e.message)); /* GATE-1：TG 指令＝手动 */
@@ -3610,6 +3624,7 @@ async function main() {
     if (UPD.on && existsSync(join(DIR, 'UPDATE'))) { try { unlinkSync(join(DIR, 'UPDATE')); } catch {} doUpdate().then((m) => { log(m); console.log('\n' + m + '\n'); tgSay(m); }).catch((e) => log('update ' + e.message)); }
     if (UPD.on && (!globalThis._updAt || Date.now() - globalThis._updAt > 30 * 60e3)) { globalThis._updAt = Date.now(); updCheck().catch(() => {}); } // 定时看 GitHub 有没有新版
     if (existsSync(join(DIR, 'WATCH_STOP'))) { log('WATCH_STOP，退出'); save(); process.exit(0); }
+    uiClosedCheck(); engMemCheck(); /*CLOSEALL-1130*/
     try {
       const head = parseInt(await rpc('eth_blockNumber', []), 16);
       const tS = Date.now(); try { await scanNew(head); } catch (e) { if (Date.now() - (globalThis._scanErrAt || 0) > 600e3) { globalThis._scanErrAt = Date.now(); log('扫描新合约：节点限流，这轮先略过（下一轮会补扫）' + String(e.message || '').slice(0, 60)); } } /* 节点限流不能让整轮后面的工作（热门代币、开盘侦测、付费检查…）一起跳过 */ if (Date.now() - tS > 20e3) log(`扫描一轮花了 ${Math.round((Date.now() - tS) / 1000)} 秒`);

@@ -23,10 +23,14 @@ let B124 = null; try { B124 = require('./board124.cjs'); B124.install({ relay: (
 let GHM = null; try { GHM = require('./ghmine.cjs'); GHM.install({ ipcMain: require('electron').ipcMain, DATA, SET, remote: () => (typeof RMT === 'undefined' ? null : RMT), say: (text) => { try { const q = path.join(DATA, 'radar_orders.json'); const arr = readJSON(q, []); arr.push({ type: 'ghNote', text: String(text).slice(0, 600), at: Date.now(), id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) }); const tmp = q + '.w' + process.pid; fs.writeFileSync(tmp, JSON.stringify(arr)); fs.renameSync(tmp, q); } catch {} try { new Notification({ title: UL() ? 'RobinCat Radar · GitHub watch' : '罗宾猫雷达 · GitHub 观察', body: String(text).split('\n')[0], icon: path.join(__dirname, 'ui', 'logo.png') }).show(); } catch {} } }); } catch (e) { console.error('ghmine', e); } /* GHM-1104：⛏ 其他链／自有网络（GitHub 观察），只读、只提醒（radar/ghmine.cjs）；通知开关预设关，一个新版本只发一次 */
 const ICON = path.join(__dirname, 'ui', 'logo.png');
 let win = null, tray = null, quitting = false;
+/*CLOSEALL-1130 关掉工具＝全部停止：主程式活着就每 15 秒写 data/ui_alive.txt（时间）；按 ✕、系统匣「结束」、Mac ⌘Q 都写 quit → 引擎马上存档停止（不再缩到右下角背景跑）。一键更新重开不写 quit（引擎照跑）。打开雷达会自动重新启动引擎 */
+const UI_ALIVE = path.join(DATA, 'ui_alive.txt'), UI_ALIVE_MS = 15e3; /* 技术用：多久写一次 */ let GOT_LOCK = false;
+function uiAlive(v) { try { fs.writeFileSync(UI_ALIVE, String(v)); } catch {} }
+function quitAll() { if (!GOT_LOCK) return; quitting = true; uiAlive('quit'); try { app.quit(); } catch {} }
 let UI_LANG = 'zh'; const UL = () => UI_LANG === 'en'; /* I18N-FIX：介面语言（介面载入／切换时经 preload uiLang 告诉主程式）；对话框、通知、系统匣跟着走 */
 const APP_T = () => (UL() ? 'RobinCat Radar' : '罗宾猫雷达');
 function trayLang() { try { if (!tray) return; tray.setToolTip(UL() ? 'RobinCat Radar · watching' : '罗宾猫雷达 · 监控中'); tray.setContextMenu(Menu.buildFromTemplate(trayTpl())); } catch {} }
-function trayTpl() { return [{ label: UL() ? 'Open RobinCat Radar' : '打开罗宾猫雷达', click: () => { win.show(); win.focus(); } }, { label: UL() ? 'Check for updates / Update now' : '检查更新／立即更新', click: () => { trayUpd().catch(() => {}); } } /*TRAYUPD123*/, { type: 'separator' }, { label: UL() ? 'Quit' : '结束', click: () => { quitting = true; app.quit(); } }]; }
+function trayTpl() { return [{ label: UL() ? 'Open RobinCat Radar' : '打开罗宾猫雷达', click: () => { win.show(); win.focus(); } }, { label: UL() ? 'Check for updates / Update now' : '检查更新／立即更新', click: () => { trayUpd().catch(() => {}); } } /*TRAYUPD123*/, { type: 'separator' }, { label: UL() ? 'Quit' : '结束', click: () => quitAll() } /*CLOSEALL-1130 结束＝视窗和引擎全部停止*/]; }
 /*TRAYUPD123 系统匣「检查更新／立即更新」：先验签问官方清单 → 有新版才问你要不要更新 → 跟画面「立即更新」同一个 update 单（引擎下载、验官方签名、设定保留）；没新版说「已是最新版」。o 只给测试换掉对话框／网路 */
 let TRAY_UPD_BUSY = 0;
 async function trayUpd(o = {}) { if (TRAY_UPD_BUSY) return { st: 'busy' }; TRAY_UPD_BUSY = 1; const en = UL();
@@ -41,10 +45,10 @@ globalThis.TRAYUPD123 = { trayTpl, trayUpd }; /* 测试用 */
 let UI_PAGE = ''; ipcMain.handle('uiPage', (e, p) => { UI_PAGE = String(p || '').replace(/[^\w-]/g, '').slice(0, 20); return 1; }); /*HANG-1111 画面目前在哪一页（卡住／挂掉时写进日志）*/
 ipcMain.handle('uiLang', (e, l) => { const v = l === 'en' ? 'en' : 'zh'; if (v !== UI_LANG) { UI_LANG = v; trayLang(); } return UI_LANG; });
 
-if (!app.requestSingleInstanceLock()) { app.quit(); }
+GOT_LOCK = app.requestSingleInstanceLock(); if (!GOT_LOCK) { app.quit(); } /*CLOSEALL-1130 第二份（只是把视窗叫出来）结束时不能停掉正在跑的引擎*/
 { try { const qf = path.join(__dirname, '..', 'data', 'quit.req'); if (fs.existsSync(qf)) { fs.unlinkSync(qf); app.exit(0); } } catch {} } /*QUIT-1111 data/quit.req 存在＝这次启动直接关掉（用来远端关雷达；关掉时自己删档，下次照常开）*/
 app.on('second-instance', () => { if (win) { win.show(); win.focus(); } });
-app.on('before-quit', () => { try { KF?.saveStats?.(); } catch {} }); /*KFSTAT-1114 关雷达前把本机统计存档*/
+app.on('before-quit', () => { try { KF?.saveStats?.(); } catch {} if (!quitting && GOT_LOCK) { quitting = true; uiAlive('quit'); } /*CLOSEALL-1130 Mac ⌘Q／关机等其他结束方式也一起停引擎*/ }); /*KFSTAT-1114 关雷达前把本机统计存档*/
 
 function readJSON(f, d) { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } }
 const STC = new Map(); function stJSON(f, d) { try { const st = fs.statSync(f); const c = STC.get(f); if (c && c.mt === st.mtimeMs && c.sz === st.size) return c.v; const v = JSON.parse(fs.readFileSync(f, 'utf8')); STC.set(f, { mt: st.mtimeMs, sz: st.size, v }); return v; } catch { const c = STC.get(f); return c ? c.v : d; } } /*HANG-1111 引擎状态档（可能好几 MB）：档案没变就用上次解析好的，不要每个画面请求都重读重解析（只读，不写回）*/
@@ -1534,6 +1538,7 @@ function ordClean(o, types) { if (!o || typeof o !== 'object' || Array.isArray(o
 ipcMain.handle('phoneOrder', (e, o) => { const x = ordClean(o, ORD_PHONE); if (!x) return { err: 'bad' }; x.src = 'phone'; return ordPush(x); }); /* 手机经转接站送来、桌面画面转送的单：一定带 src:'phone'（引擎会再用手机规则挡一次） */
 ipcMain.handle('order', (e, o) => { const x = ordClean(o, ORD_TYPES); if (!x) return { err: 'bad' }; return ordPush(x); }); /* 桌面单：绝不带 src:'phone' */
 const ENG_LOCK_FRESH_MS = 90e3; /*V102-ENGLOCK 技术用：引擎每 30 秒更新一次 data/watch.lock；这么久内有更新＝引擎行程还活着（不是交易数字）*/
+function engPidAlive() { try { const o = JSON.parse(fs.readFileSync(path.join(DATA, 'watch.lock'), 'utf8')); const pid = +o?.pid || 0; if (!pid || !(+o.at > 0) || Date.now() - o.at > ENG_LOCK_FRESH_MS) return false; process.kill(pid, 0); return true; } catch { return false; } } /*CLOSEALL-1130 引擎行程还活着吗（锁档 pid 还在＋最近有更新）*/
 function engLockFresh() { try { const o = JSON.parse(fs.readFileSync(path.join(DATA, 'watch.lock'), 'utf8')); return !!o && +o.at > 0 && Date.now() - o.at < ENG_LOCK_FRESH_MS; } catch { return false; } } /*V102-ENGLOCK：主回圈一轮跑很久（节点慢、开机补扫）心跳会变旧，但收单是另一个计时器在做 → 锁档新＝引擎活着，照常收单；读不到／旧格式＝照旧判断 */
 function ordPush(o) { // 交给引擎执行（它会照安全检查、每日额度处理）
   { const bad = mcOrderBad(o); if (bad) return { err: 'chain' }; }
@@ -1651,10 +1656,12 @@ function createWindow() {
   win.webContents.on('before-input-event', (e, inp) => { if (inp.type === 'keyDown' && (inp.key === 'F5' || ((inp.control || inp.meta) && String(inp.key).toLowerCase() === 'r'))) { e.preventDefault(); win.webContents.executeJavaScript("try{sessionStorage.setItem('goBoard','1')}catch{}").catch(() => {}).finally(() => win.webContents.reload()); } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));                 // 安全：不开任何新视窗
   win.webContents.on('will-navigate', (e) => e.preventDefault());                    // 安全：不允许跳到别的网站
-  win.on('close', (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });   // 关视窗 = 缩到右下角，继续在背景跑
+  win.on('close', () => { if (!quitting) quitAll(); });   // CLOSEALL-1130 关视窗＝雷达和引擎全部停止（以前是缩到右下角继续在背景跑）
 }
 app.whenReady().then(() => { if (process.platform === 'win32') setTimeout(() => { try { require('./desklink.cjs').migrate({ root: ROOT, dataDir: DATA }).catch(() => {}); } catch {} }, 20000); /* DESKLNK-108：已装好的用户把桌面旧的「罗宾猫雷达.vbs」换成猫头图示的 .lnk（只做一次、失败静默、不影响启动） */ });
 app.whenReady().then(() => {
+  if (GOT_LOCK) { let prev = ''; try { prev = fs.readFileSync(UI_ALIVE, 'utf8').trim(); } catch {} uiAlive(Date.now()); setInterval(() => { if (!quitting) uiAlive(Date.now()); }, UI_ALIVE_MS); /*CLOSEALL-1130*/
+    if (!(+prev > 0 && Date.now() - +prev < 60e3)) { let n = 0; const kt = setInterval(() => { try { if (++n > 40 || quitting || fs.existsSync(path.join(ROOT, 'WATCH_STOP'))) return clearInterval(kt); if (!engPidAlive()) { clearInterval(kt); startEngine(); } } catch {} }, 3e3); } } /*CLOSEALL-1130 上次是关掉雷达（引擎跟着停了）→ 这次打开，等旧引擎真的结束就马上重开（不用等 5 分钟）；旧引擎还没读到 quit 就继续跑，不用重开*/
   guardStartup(); /* GATE-2 */
   try { noPasskeySession(require('electron').session.defaultSession); } catch {} /*NOPK-112 主视窗（含 K 线 iframe）也不载入 Google 登入*/
   createWindow();

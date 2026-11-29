@@ -21208,6 +21208,44 @@
     "1h"
    ],
    "reason": "V24FLIP2-1129 注解：举例说明（24h／1h 成交额、实测金额），不是程式里的数字"
+  },
+  {
+   "rule": "TIMEWIN|OBJNUM|CMP|COMMENT_NUM",
+   "file": "watch\\.mjs$",
+   "match": "UI_STALE_MS|UI_GRACE_MS|UI_CONFIRM_MS|UI_WAIT_TX_MS|UI_SLEEP_GAP_MS|ui_alive\\.txt",
+   "values": [
+    "120e3",
+    "180e3",
+    "45e3",
+    "300e3",
+    "600e3",
+    "15 秒"
+   ],
+   "reason": "CLOSEALL-1130（Nancy 11/30「工具关掉，所有东西都停了」）：判断雷达视窗还在不在的技术时间（心跳多久没更新、刚启动等多久、睡醒判断、有交易在送最多等多久），只决定引擎要不要停止，跟买卖无关"
+  },
+  {
+   "rule": "TIMEWIN|OBJNUM|CMP|COMMENT_NUM",
+   "file": "watch\\.mjs$",
+   "match": "ENG_MEM_MB|ENG_MEM_MIN_UP_MS",
+   "values": [
+    "1536",
+    "1800e3"
+   ],
+   "reason": "ENGMEM-1130：引擎记忆体保护（开久了涨到好几 GB 让电脑变吵变慢）——超过就存档重启；启动后 30 分钟内不检查避免一直重启。技术用，跟买卖无关"
+  },
+  {
+   "rule": "TIMEWIN|OBJNUM|CMP|COMMENT_NUM|SLICE|FALLBACK0",
+   "file": "radar/main\\.cjs$",
+   "match": "UI_ALIVE_MS|ui_alive\\.txt|\\+prev|\\+\\+n > 40|startEngine\\(\\); \\} \\} catch \\{\\} \\}, 3e3|不用等 5 分钟",
+   "values": [
+    "15e3",
+    "60e3",
+    "40",
+    "3e3",
+    "15 秒",
+    "5 分钟"
+   ],
+   "reason": "CLOSEALL-1130：主程式心跳（多久写一次）、打开雷达时多快重开引擎（每 3 秒看一次、最多 40 次）。技术用，跟买卖无关"
   }
  ]
 }
