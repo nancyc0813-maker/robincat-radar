@@ -21246,6 +21246,58 @@
     "5 分钟"
    ],
    "reason": "CLOSEALL-1130：主程式心跳（多久写一次）、打开雷达时多快重开引擎（每 3 秒看一次、最多 40 次）。技术用，跟买卖无关"
+  },
+  {
+   "rule": "TIMEWIN|OBJNUM|CMP",
+   "file": "radar/market\\.cjs$",
+   "match": "const FPG_MAX = 5000|fpgNeed\\.size < 400",
+   "values": [
+    "5000",
+    "400"
+   ],
+   "reason": "FLAPPG-1130：看盘 Flap 进度快取最多记几个币、一次最多排几个要读（记忆体／节点额度，运作常数）；只影响看盘显示，不进任何买卖判断"
+  },
+  {
+   "rule": "FALLBACK0",
+   "file": "radar/market\\.cjs$",
+   "match": "now - \\(FPG_TRY\\.get\\(c\\) \\|\\| 0\\) < FP_RETRY_MS",
+   "values": [
+    "0"
+   ],
+   "reason": "FLAPPG-1130：还没问过＝时间 0（运作用），只决定要不要再读链；不是买卖门槛"
+  },
+  {
+   "rule": "NUMSTR",
+   "file": "radar/market\\.cjs$",
+   "match": "jsonrpc: '2\\.0'",
+   "values": [
+    "'2.0'"
+   ],
+   "reason": "FLAPPG-1130：JSON-RPC 协定版本字串（固定 2.0），不是数字设定"
+  },
+  {
+   "rule": "CMP",
+   "file": "radar/market\\.cjs$",
+   "match": "r\\.length < 2 \\+ 64 \\* 12 \\|\\| N\\(W\\(r, 0\\)\\) !== 1n",
+   "values": [
+    "2",
+    "64",
+    "12",
+    "0",
+    "1"
+   ],
+   "reason": "FLAPPG-1130：合约回传格式（0x＋每栏 64 字、getTokenV5 共 12 栏；第 0 栏状态 1＝内盘交易中＝Flap 合约事实）；读不到＝照旧没有进度；只影响看盘显示"
+  },
+  {
+   "rule": "COMMENT_NUM",
+   "file": "radar/market\\.cjs$",
+   "match": "FLAPPG-1130",
+   "values": [
+    "7777 24%",
+    "7777 23%",
+    "0%"
+   ],
+   "reason": "FLAPPG-1130：注解里的实例（币地址尾码、AVE 画面上的进度），不是程式里的数字"
   }
  ]
 }

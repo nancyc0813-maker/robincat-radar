@@ -51,6 +51,12 @@ function startMarket({ DATA, log = () => {} }) {
   const tok = (c) => (D.tokens[c] = D.tokens[c] || { c, tr: [] });
   const tsOf = (blk) => (st.headAt ? st.headAt - (st.head - blk) * st.blockMs : Date.now());
   const needInfo = new Set();
+  /*FLAPPG-1130 看盘「即将打满」缺币：转接站给的 Flap 清单（flap_in_almost）完全没有进度，雷达只有自己读链读过的币才有进度；开机前就建立、开机后没人买卖的 Flap 币进度空白 → 排到最后被截掉
+    （例 ゆきみ 0xca1f…7777 24%、大伟拿督 0xb853…7777 23%，AVE 扫链、GMGN 战壕都放在即将打满）。
+    改成：Flap 的「进度」事件不在快取的币也记下来；还没记到的，问 Flap Portal 的 getTokenV5（只读）一次，用合约自己的曲线参数算：
+    曲线 (储备＋r)×(k÷r－已发行) ＝ k，进度＝现在储备 ÷ 打满时（已发行＝dexSupplyThresh）的储备（实测跟 Flap 进度事件的数字完全一样）。只影响看盘显示，不进任何买卖判断 */
+  const FPG = new Map(), FPG_TRY = new Map(), fpgNeed = new Set(); const FPG_MAX = 5000; /* 技术用：最多记几个币的进度 */
+  const fpgSet = (c, p) => { if (!/^0x[0-9a-f]{40}$/.test(c) || !Number.isFinite(p)) return; FPG.delete(c); FPG.set(c, p); if (FPG.size > FPG_MAX) FPG.delete(FPG.keys().next().value); };
   /*SOON-1112 Four.meme 内盘进度＝已卖出的代币 ÷ 内盘可卖代币（跟 AVE、GMGN 显示的一样）；还没读到可卖总量时才用募到的钱 ÷ 目标 */
   const fProg = (x) => { if (x.maxO > 0 && x.offers != null) x.prog = Math.max(0, Math.min(100, ((x.maxO - x.offers) / x.maxO) * 100)); else if (x.maxF > 0) x.prog = Math.min(100, (x.funds / x.maxF) * 100); };
 
@@ -70,9 +76,9 @@ function startMarket({ DATA, log = () => {} }) {
     } else if (a === FLAP) {
       if (t0 === T.pCreate) { const c = A(W(d, 3)); const x = tok(c); Object.assign(x, { plat: 'flap', at: x.at || t, dev: A(W(d, 1)), nm: S(d, 4), sym: S(d, 5), sup: 1e9, qk: 1 }); }
       else if (t0 === T.pBuy || t0 === T.pSell) { const c = A(W(d, 1)); const x = D.tokens[c] || Object.assign(tok(c), { plat: 'flap', sup: 1e9 }); { const qa = F(N(W(d, 4))), ta = F(N(W(d, 3))); if (ta > 0) trade(c, t, t0 === T.pBuy, qa, qa / ta, A(W(d, 2))); } }
-      else if (t0 === T.pProg) { const x = D.tokens[A(W(d, 0))]; if (x) x.prog = Math.min(100, F(N(W(d, 1)), 16)); }
+      else if (t0 === T.pProg) { const x = D.tokens[A(W(d, 0))]; if (x) x.prog = Math.min(100, F(N(W(d, 1)), 16)); else fpgSet(A(W(d, 0)), Math.min(100, F(N(W(d, 1)), 16))); } /*FLAPPG-1130 不在快取的 Flap 币也记进度（看盘「即将打满」用）*/
       else if (t0 === T.pQuote) { const x = tok(A(W(d, 0))); const q = A(W(d, 1)); if (q !== '0x0000000000000000000000000000000000000000') x.q = q; }
-      else if (t0 === T.pDex) { const x = D.tokens[A(W(d, 0))]; if (x) { x.grad = 1; x.gradAt = t; x.gradEv = 1; x.prog = 100; x.pool = A(W(d, 1)); } }
+      else if (t0 === T.pDex) { const x = D.tokens[A(W(d, 0))]; if (x) { x.grad = 1; x.gradAt = t; x.gradEv = 1; x.prog = 100; x.pool = A(W(d, 1)); } else FPG.delete(A(W(d, 0))); }
     } else if (a === OPEN4 && t0 === T.oMig && l.topics[1]) { const c = A(String(l.topics[1]).slice(2)); /* 代币在 topics[1]（资料栏是两个币按地址排序，不能用） */ const x = D.tokens[c]; if (x) { if (!x.gradEv) { x.grad = 1; x.gradAt = t; x.gradEv = 1; x.prog = 100; } } else if (D.gt && !(+D.gt[c] > 0)) D.gt[c] = t; } /*OPEN4-1118 open.four（0x…6666）币的上外盘时间：雷达开着时即时记（不在快取的币记进 gt，看盘「新外盘」照上外盘时间排，跟 AVE、GMGN 一样）*/
   }
   async function info() { /* Four 的进度上限、报价币：每个新币问一次官方 Helper 合约 */
@@ -88,6 +94,9 @@ function startMarket({ DATA, log = () => {} }) {
   async function flapPx() { const now = Date.now(); const L = Object.values(D.tokens).filter((x) => x.plat === 'flap' && x.qk && !x.grad && !(x.p > 0) && !(now - (x.fpAt || 0) < FP_RETRY_MS)).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, FP_BATCH); if (!L.length) return; L.forEach((x) => (x.fpAt = now));
     let res = []; for (const u of RP.order('bsc', 'eth_call').slice(0, 2)) { try { const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(L.map((x, k) => ({ jsonrpc: '2.0', id: k, method: 'eth_call', params: [{ to: FLAP, data: FLAP_V5 + x.c.slice(2).padStart(64, '0') }, 'latest'] }))), signal: AbortSignal.timeout(12000) }); const j = await r.json(); if (Array.isArray(j)) { res = []; for (const y of j) res[y.id] = y.result || ''; break; } } catch {} }
     L.forEach((x, k) => { const r = res[k] || ''; if (r.length < 2 + 64 * 12 || x.p > 0 || N(W(r, 0)) !== 1n) return; const q = A(W(r, 9)); if ((/^0x0{40}$/.test(q) ? '' : q) !== (x.q || '')) return; const lp = F(N(W(r, 3))); if (lp > 0) x.p = lp; }); }
+  async function flapPg() { const L = [...fpgNeed].slice(0, FP_BATCH); if (!L.length) return; L.forEach((c) => fpgNeed.delete(c)); /*FLAPPG-1130*/
+    let res = []; for (const u of RP.order('bsc', 'eth_call').slice(0, 2)) { try { const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(L.map((c, k) => ({ jsonrpc: '2.0', id: k, method: 'eth_call', params: [{ to: FLAP, data: FLAP_V5 + c.slice(2).padStart(64, '0') }, 'latest'] }))), signal: AbortSignal.timeout(12000) }); const j = await r.json(); if (Array.isArray(j)) { res = []; for (const y of j) res[y.id] = y.result || ''; break; } } catch {} }
+    L.forEach((c, k) => { const r = res[k] || ''; if (r.length < 2 + 64 * 12 || N(W(r, 0)) !== 1n || D.tokens[c] || FPG.has(c)) return; const circ = F(N(W(r, 2))), rr = F(N(W(r, 5))), kk = F(N(W(r, 7))), thr = F(N(W(r, 8))); if (!(rr > 0) || !(kk > 0) || !(thr > 0) || !(circ > 0)) return; /* 已发行是 0（还没人买，或合约回传空的）→ 当读不到，不写 0% */ const X = kk / rr; if (!(X > thr) || !(X > circ)) return; const res0 = (s) => kk / (X - s) - rr; const end = res0(thr); if (!(end > 0)) return; const p = (res0(circ) / end) * 100; if (Number.isFinite(p)) fpgSet(c, Math.max(0, Math.min(100, p))); }); }
   async function names() { /* 在补抓范围之前就建立的币，读不到名字 → 直接问合约 symbol() */
     const L = Object.values(D.tokens).filter((x) => !x.sym && !x.nmTried).slice(0, 20); if (!L.length) return; L.forEach((x) => (x.nmTried = 1));
     let res = []; try { const r = await fetch(RP.order('bsc', 'eth_call')[0], { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(L.map((x, k) => ({ jsonrpc: '2.0', id: k, method: 'eth_call', params: [{ to: x.c, data: '0x95d89b41' }, 'latest'] }))), signal: AbortSignal.timeout(12000) }); const j = await r.json(); if (Array.isArray(j)) for (const x of j) res[x.id] = x.result || ''; } catch {}
@@ -106,7 +115,7 @@ function startMarket({ DATA, log = () => {} }) {
     try { await bnb(); const n = await head();
       let from = D.block ? D.block + 1 : n - 16000; if (n - from > 16000) from = n - 16000; /* 关很久再开：最多补 2 小时 */
       while (from <= n) { const to = Math.min(n, from + (n - from > 100 ? SPAN : 200)); try { await pull(from, to); } catch (e) { if (/limit|range|too many|exceed/i.test(String(e.message)) && SPAN > 50) { SPAN = Math.max(50, Math.floor(SPAN / 2)); continue; } throw e; } D.block = to; from = to + 1; } if (SPAN < 1500) SPAN = Math.min(1500, SPAN + 50); /* 她 11/2 19:17：公用节点回「limit exceeded」→ 每次查的范围自动缩小，之后慢慢放大 */
-      await info(); await flapPx(); await names(); await qPrices(); st.ok = true; st.err = ''; st.lastAt = Date.now();
+      await info(); await flapPx(); await flapPg(); await names(); await qPrices(); st.ok = true; st.err = ''; st.lastAt = Date.now();
     } catch (e) { st.ok = false; st.err = String(e.message || e).slice(0, 120); } finally { busy = false; }
   }
   function prune() { /* BOARD-V3：不照时间删；快取超过储存上限才从最久没动静的开始清 */ const act = (x) => Math.max(+x.at > 0 ? +x.at : 0, +x.lt > 0 ? +x.lt : 0); const L = Object.values(D.tokens).sort((a, b) => act(b) - act(a)); for (const x of L.slice(MAX_TOKENS)) delete D.tokens[x.c]; for (const x of L.slice(TR_TOKENS, MAX_TOKENS)) if (x.tr.length) x.tr = []; }
@@ -153,6 +162,6 @@ function startMarket({ DATA, log = () => {} }) {
   const CD_CAP = 160; /* 运作：一次画几根 */
   function setQuoteUsd(q, v) { if (v > 0) quoteUsd[q] = v; }
   function quotes() { return [...new Set(Object.values(D.tokens).map((x) => x.q).filter((q) => q && q !== WBNB && !STABLE.has(q)))]; } /*BOARD124*/
-  return { gfCover: () => (gf && st.head && st.headTs ? st.headTs - Math.max(0, st.head - gf.cur) * st.blockMs : 0), /*OLDOUT-1119 毕业事件已经读过的最早时间（往回补读到哪里＋开机后即时读；毫秒）；还没开始补＝0*/ older, rpc, board, candles, raw: () => ({ tokens: D.tokens, usd: (x) => xUsd(x), gt: D.gt }), /*GRADFILL-1114 gt＝不在快取里的币的毕业时间（毫秒）*/ plat: (c) => D.tokens[String(c || '').toLowerCase()]?.plat || '', has: (c) => !!D.tokens[String(c || '').toLowerCase()], setQuoteUsd, quotes, qUsd, want: (c) => { c = String(c || '').toLowerCase(); if (!/^0x[0-9a-f]{40}$/.test(c) || needInfo.size > 200) return; if (!D.tokens[c]) tok(c).plat = 'four'; const x = D.tokens[c]; if (!x.qk || !(x.maxO > 0)) needInfo.add(c); }, /*SOON-1112 看盘「即将打满」的 Four.meme 币雷达还没读过进度 → 排进下一轮读*/ info: (c) => { const x = D.tokens[String(c || '').toLowerCase()]; return x ? { grad: !!x.grad, pool: x.pool || '' } : null; }, status: () => ({ ...st, total: Object.keys(D.tokens).length }) };
+  return { gfCover: () => (gf && st.head && st.headTs ? st.headTs - Math.max(0, st.head - gf.cur) * st.blockMs : 0), /*OLDOUT-1119 毕业事件已经读过的最早时间（往回补读到哪里＋开机后即时读；毫秒）；还没开始补＝0*/ older, rpc, board, candles, raw: () => ({ tokens: D.tokens, usd: (x) => xUsd(x), gt: D.gt }), /*GRADFILL-1114 gt＝不在快取里的币的毕业时间（毫秒）*/ plat: (c) => D.tokens[String(c || '').toLowerCase()]?.plat || '', has: (c) => !!D.tokens[String(c || '').toLowerCase()], setQuoteUsd, quotes, qUsd, want: (c) => { c = String(c || '').toLowerCase(); if (!/^0x[0-9a-f]{40}$/.test(c) || needInfo.size > 200) return; if (!D.tokens[c]) tok(c).plat = 'four'; const x = D.tokens[c]; if (!x.qk || !(x.maxO > 0)) needInfo.add(c); }, /*SOON-1112 看盘「即将打满」的 Four.meme 币雷达还没读过进度 → 排进下一轮读*/ flapPg: (c) => { c = String(c || '').toLowerCase(); if (!/^0x[0-9a-f]{40}$/.test(c)) return null; if (FPG.has(c)) return FPG.get(c); const now = Date.now(); if (fpgNeed.size < 400 && !(now - (FPG_TRY.get(c) || 0) < FP_RETRY_MS)) { FPG_TRY.set(c, now); if (FPG_TRY.size > FPG_MAX) FPG_TRY.delete(FPG_TRY.keys().next().value); fpgNeed.add(c); } return null; }, /*FLAPPG-1130 不在快取的 Flap 币的进度（读不到＝null，排进下一轮读）*/ info: (c) => { const x = D.tokens[String(c || '').toLowerCase()]; return x ? { grad: !!x.grad, pool: x.pool || '' } : null; }, status: () => ({ ...st, total: Object.keys(D.tokens).length }) };
 }
 module.exports = { startMarket };
